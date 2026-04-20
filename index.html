@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>V80 ELITE PRO</title>
+
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-auth.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<style>
+:root{
+--cyan:#00f2ff;
+--gold:#ffcc00;
+--bg:#0b0c10;
+--card:#1a1c23;
+}
+body{background:var(--bg);color:#fff;font-family:sans-serif;padding:10px}
+.box{background:var(--card);padding:15px;border-radius:12px;margin-bottom:10px}
+input{width:100%;padding:12px;margin-bottom:10px;background:#000;border:1px solid #333;color:#fff;border-radius:8px}
+button{padding:12px;border:none;border-radius:8px;font-weight:bold;cursor:pointer}
+.main{background:var(--cyan);color:#000}
+.gold{background:var(--gold);color:#000}
+.red{background:#ff4444}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#qr{display:none;background:#fff;color:#000;padding:10px;border-radius:10px;text-align:center}
+</style>
+</head>
+
+<body>
+
+<div id="auth" class="box">
+<h2>V80 ELITE</h2>
+<input id="email" placeholder="Email">
+<input id="pass" type="password" placeholder="Password">
+<div class="grid">
+<button class="main" onclick="login()">LOGIN</button>
+<button onclick="reg()">REG</button>
+</div>
+</div>
+
+<div id="app" style="display:none">
+
+<div class="box">
+User: <b id="u"></b><br>
+Money: <b id="b">0</b>đ
+<button class="red" onclick="logout()">OUT</button>
+</div>
+
+<div class="box">
+<input id="amt" type="number" placeholder="Nạp tiền">
+<button class="gold" onclick="nap()">NẠP</button>
+
+<div id="qr">
+<img id="img" style="width:100%">
+<p id="nd"></p>
+<button onclick="hide('qr')">Đóng</button>
+</div>
+</div>
+
+<div class="box grid">
+<button onclick="buy('ngay')">NGÀY <span id="p1"></span></button>
+<button onclick="buy('tuan')">TUẦN <span id="p2"></span></button>
+<button onclick="buy('thang')">THÁNG <span id="p3"></span></button>
+<button onclick="buy('nam')">NĂM <span id="p4"></span></button>
+</div>
+
+<div class="box">
+<h4>LỊCH SỬ</h4>
+<div id="his"></div>
+</div>
+
+</div>
+
+<script>
+firebase.initializeApp({
+databaseURL:"https://shopmduy-default-rtdb.asia-southeast1.firebasedatabase.app"
+});
+
+let auth=firebase.auth(),db=firebase.database();
+let user,setting={},lock=false,lastBuy=0;
+
+function msg(t,e='success'){
+Swal.fire({title:t,icon:e,toast:true,position:'top-end',timer:2000,showConfirmButton:false})
+}
+
+function login(){
+auth.signInWithEmailAndPassword(v('email'),v('pass'))
+.catch(e=>msg(e.message,'error'))
+}
+
+function reg(){
+auth.createUserWithEmailAndPassword(v('email'),v('pass'))
+.then(c=>db.ref('users/'+c.user.uid).set({balance:0}))
+.catch(e=>msg(e.message,'error'))
+}
+
+function logout(){auth.signOut()}
+
+auth.onAuthStateChanged(u=>{
+if(u){
+user=u;
+show('app');hide('auth');
+id('u').innerText=u.email;
+
+db.ref('users/'+u.uid+'/balance')
+.on('value',s=>id('b').innerText=(s.val()||0).toLocaleString());
+
+init();
+}else{
+hide('app');show('auth');
+}
+});
+
+function nap(){
+let m=Number(v('amt'));
+if(m<1000)return msg('>=1000','warning');
+
+let nd="NAP "+user.uid.slice(0,6);
+
+id('img').src=`https://img.vietqr.io/image/mbbank-0588807300000-compact2.png?amount=${m}&addInfo=${nd}`;
+id('nd').innerText=nd;
+show('qr');
+
+db.ref('nap').push({
+u:user.uid,
+amt:m,
+status:'pending',
+time:Date.now()
+});
+}
+
+function buy(t){
+if(lock)return;
+
+if(Date.now()-lastBuy<2000){
+msg('Chậm lại','warning');return;
+}
+
+lock=true;
+lastBuy=Date.now();
+
+let price=setting['p_'+t]||0;
+
+if(price<=0 || price>1e7){
+msg('Lỗi giá','error');
+lock=false;
+return;
+}
+
+let userRef=db.ref('users/'+user.uid);
+
+userRef.transaction(u=>{
+if(!u)return u;
+if(u.balance<price){
+msg('Thiếu tiền','error');
+lock=false;
+return;
+}
+u.balance-=price;
+return u;
+}).then(res=>{
+
+if(!res.committed){
+lock=false;return;
+}
+
+let keyRef=db.ref('key/'+t);
+
+keyRef.limitToFirst(1).once('value').then(sn=>{
+
+if(!sn.exists()){
+msg('Hết key','warning');
+lock=false;
+return;
+}
+
+let idk=Object.keys(sn.val())[0];
+let val=sn.val()[idk];
+
+keyRef.child(idk).remove();
+
+db.ref('his/'+user.uid).push({
+k:val,t:t,time:new Date().toLocaleString()
+});
+
+Swal.fire({
+title:'THÀNH CÔNG',
+html:`<b>${val}</b>`,
+confirmButtonText:'COPY'
+}).then(()=>{
+navigator.clipboard.writeText(val);
+});
+
+lock=false;
+
+});
+
+});
+}
+
+function init(){
+db.ref('set').on('value',s=>{
+setting=s.val()||{};
+['ngay','tuan','thang','nam'].forEach((x,i)=>{
+id('p'+(i+1)).innerText=(setting['p_'+x]||0)+'đ'
+});
+});
+
+db.ref('his/'+user.uid).on('value',s=>{
+let h='';
+s.forEach(c=>{
+let d=c.val();
+h=`<div>${d.t} - ${d.k}</div>`+h;
+});
+id('his').innerHTML=h;
+});
+}
+
+function id(x){return document.getElementById(x)}
+function v(x){return id(x).value}
+function show(x){id(x).style.display='block'}
+function hide(x){id(x).style.display='none'}
+</script>
+
+</body>
+</html>
